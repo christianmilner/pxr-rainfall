@@ -1,6 +1,6 @@
 import numpy as np
 
-from .core import depth_at, intensity
+from .core import SHERMAN_B, depth_at, fit_sherman, intensity
 
 ACCENT = "#1f77b4"
 MUTED = "#a6a6a6"
@@ -69,7 +69,7 @@ def draw_hyetograph(ax, blocks, step, title):
     _clean_axes(ax, grid_axis="y")
 
 
-def draw_idf(ax, cell, aeps, preview, multiplier, title, below=None):
+def draw_idf(ax, cell, aeps, preview, multiplier, title, below=None, sherman_max=None):
     from matplotlib.ticker import FuncFormatter, NullFormatter
 
     d = cell.durations
@@ -84,7 +84,11 @@ def draw_idf(ax, cell, aeps, preview, multiplier, title, below=None):
         z = 3 if main else 2
         ax.plot(d, rates, color=colour, linewidth=width, marker="o", markersize=3.5 if main else 2, zorder=z)
 
-        if below and np.all(rates > 0):
+        if sherman_max and np.any(rates > 0):
+            a, c = fit_sherman(d, rates, max_duration=sherman_max)
+            xs = np.geomspace(below or d[0], sherman_max, 40)
+            ax.plot(xs, a / (xs + SHERMAN_B) ** c, color=colour, linewidth=width, linestyle="--", zorder=z)
+        elif below and np.all(rates > 0):
             short = np.geomspace(below, d[0], 11)
             ax.plot(short, depth_at(short, d, rates * d, extend_below=True) / short,
                     color=colour, linewidth=width, linestyle="--", zorder=z)

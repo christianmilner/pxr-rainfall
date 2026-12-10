@@ -23,9 +23,15 @@ AEPS = (
 
 PROFILES = {
     "chicago": ("Chicago", None, None),
+    "sherman": ("Chicago (Sherman)", None, None),
     "summer": ("FEH 50% summer", 0.1, 0.815),
     "winter": ("FEH 75% winter", 0.06, 1.026),
 }
+
+# shortcut: fixed b=0.5 h (30 min) and 1-12 h fit window match SCALGO on 4 h storms;
+# revisit if SCALGO's window scales with storm duration above 12 h.
+SHERMAN_B = 0.5
+SHERMAN_FIT_MAX = 12.0
 
 
 @dataclass(frozen=True)
@@ -126,21 +132,65 @@ def feh(total, duration, step, season):
     return rise_to_peak(blocks, (len(blocks) + 1) // 2)
 
 
+def fit_sherman(durations, rates, max_duration=SHERMAN_FIT_MAX, b=SHERMAN_B):
+    d = np.asarray(durations, float)
+    r = np.asarray(rates, float)
+    if np.any(~np.isfinite(r)) or np.any(r < 0):
+        raise ValueError("Intensities must be finite and non-negative")
+    mask = (d <= max_duration + 1e-9) & (r > 0)
+    if np.count_nonzero(mask) < 2:
+        return 0.0, 0.0
+    slope, intercept = np.polyfit(np.log(d[mask] + b), np.log(r[mask]), 1)
+    return float(np.exp(intercept)), float(-slope)
+
+
+def sherman_chicago(a, c, duration, step, r=0.5, b=SHERMAN_B):
+    n = round(duration / step)
+    if a <= 0 or n <= 0:
+        return np.zeros(max(n, 0), dtype=float)
+    if n == 1:
+        return np.array([duration * a / (duration + b) ** c], dtype=float)
+    peak_idx = min(n - 1, max(0, int(round(r * n)) if abs(r - 0.5) < 1e-9 else int(r * n)))
+    tp = (peak_idx + 0.5) * step
+    t = np.arange(n + 1, dtype=float) * step
+    before = t <= tp
+    cum = np.empty_like(t)
+    w_before = (tp - t[before]) / r
+    w_after = (t[~before] - tp) / (1 - r)
+    cum[before] = -r * np.where(w_before > 0, w_before * a / (w_before + b) ** c, 0.0)
+    cum[~before] = (1 - r) * np.where(w_after > 0, w_after * a / (w_after + b) ** c, 0.0)
+    blocks = np.maximum(0.0, np.diff(cum))
+    # Preserve the exact Sherman storm depth across all time steps and peak positions.
+    target = duration * a / (duration + b) ** c
+    return blocks * (target / blocks.sum()) if blocks.sum() > 0 else blocks
+
+
 def design_storm(durations, mu, sigma, aep, duration, step, r=0.5, multiplier=1.0, profile="chicago"):
     if profile not in PROFILES:
         raise ValueError(f"Unknown profile {profile!r}; expected one of {', '.join(PROFILES)}")
     durations = np.asarray(durations, float)
-    depths = intensity(mu, sigma, aep) * durations * multiplier
-    total = float(depth_at(duration, durations, depths)[0])
+    rates = intensity(mu, sigma, aep) * multiplier
+    depths = rates * durations
     if profile == "chicago":
+        total = float(depth_at(duration, durations, depths)[0])
         extrapolated = step < durations[0] - 1e-9
         tp = peak_time(duration, max(step, durations[0]), r, shortest=durations[0])
         raw = chicago(durations, depths, duration, step, tp, extend_below=extrapolated)
         blocks = rise_to_peak(raw, math.ceil(tp / step - 1e-9))
+    elif profile == "sherman":
+        a, c = fit_sherman(durations, rates, max_duration=max(SHERMAN_FIT_MAX, duration))
+        extrapolated = step < durations[0] - 1e-9
+        blocks = sherman_chicago(a, c, duration, step, r)
+        total = float(blocks.sum())
     else:
+        total = float(depth_at(duration, durations, depths)[0])
         extrapolated = False
         blocks = feh(total, duration, step, profile)
     return Storm(blocks=blocks, total=total, extrapolated=extrapolated)
+
+
+def profile_tag(profile):
+    return {"chicago": "Chicago", "sherman": "Sherman"}.get(profile, f"FEH{profile}")
 
 
 def valid_steps(durations):

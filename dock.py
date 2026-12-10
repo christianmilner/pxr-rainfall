@@ -40,12 +40,14 @@ from .core import (
     AEPS,
     DURATIONS,
     PROFILES,
+    SHERMAN_FIT_MAX,
     aep_text,
     cells_in_extent,
     csv_rows,
     design_storm,
     distance_km,
     event_name,
+    profile_tag,
     step_label,
     valid_steps,
 )
@@ -413,7 +415,7 @@ class StormDock(QDockWidget):
         self.refresh()
 
     def _chicago(self):
-        return self.profile.currentData() == "chicago"
+        return self.profile.currentData() in ("chicago", "sherman")
 
     def _profile_name(self):
         return PROFILES[self.profile.currentData()][0]
@@ -457,7 +459,8 @@ class StormDock(QDockWidget):
         if self.storm_view_btn.isChecked():
             draw_hyetograph(self.ax, storm.blocks, step, f"{self._profile_name()}, {step_label(step)} steps")
         else:
-            draw_idf(self.ax, self.cell, self._ticked_aeps(), (aep, duration), mult, "IDF curves", self._below())
+            sherman_max = max(SHERMAN_FIT_MAX, duration) if self.profile.currentData() == "sherman" else None
+            draw_idf(self.ax, self.cell, self._ticked_aeps(), (aep, duration), mult, "IDF curves", self._below(), sherman_max)
         self.figure.tight_layout()
         self.chart.draw_idle()
         if self.toolbar is not None:
@@ -615,8 +618,7 @@ class StormDock(QDockWidget):
         QgsSettings().setValue(EXPORT_KEY, folder)
         folder = Path(folder)
 
-        profile = "Chicago" if self._chicago() else f"FEH{self.profile.currentData()}"
-        base = f"PXR2_{self.cell.lat:.2f}_{self.cell.lon:.2f}_{profile}"
+        base = f"PXR2_{self.cell.lat:.2f}_{self.cell.lon:.2f}_{profile_tag(self.profile.currentData())}"
         named = [(event_name(aep, d), aep, d) for aep, d in events]
         csv_path = folder / f"{base}.csv"
 

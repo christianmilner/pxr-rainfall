@@ -24,12 +24,15 @@ from pxr_rainfall.core import (
     design_storm,
     event_name,
     feh,
+    fit_sherman,
     intensity,
     nearest_cell,
     parse_aep,
     parse_step,
     peak_time,
+    profile_tag,
     rise_to_peak,
+    sherman_chicago,
     step_label,
     valid_steps,
 )
@@ -93,6 +96,21 @@ for season in ("summer", "winter"):
         b = feh(100, D, step, season)
         half = b[:(len(b) + 1) // 2]
         assert np.all(np.diff(half) >= 0) and np.allclose(b, b[::-1]) and np.isclose(b.sum(), 100)
+
+# Sherman Chicago: single peak, symmetry at r=0.5, zero-rain cell, profile tags
+assert profile_tag("chicago") == "Chicago" and profile_tag("sherman") == "Sherman" and profile_tag("summer") == "FEHsummer"
+assert fit_sherman(DURATIONS, np.zeros_like(power)) == (0.0, 0.0)
+assert np.all(sherman_chicago(0.0, 0.0, 4, 1 / 12) == 0)
+for D, step in ((1, 1), (2, 1), (4, 1 / 12), (4, 1), (24, 1)):
+    for r in (0.1, 0.3, 0.5, 0.7, 0.9):
+        sh = design_storm(DURATIONS, mu, sigma, 0.01, D, step, r=r, profile="sherman")
+        assert len(sh.blocks) == round(D / step) and np.isclose(sh.total, sh.blocks.sum())
+        assert sh.extrapolated == (step < 1)
+        assert int(np.sum(sh.blocks >= sh.blocks.max() - 1e-9)) == 1
+sh_sym = design_storm(DURATIONS, mu, sigma, 0.5, 4, 1 / 12, r=0.5, profile="sherman")
+assert np.allclose(sh_sym.blocks[1:24], sh_sym.blocks[25:][::-1])
+sh_1h = design_storm(DURATIONS, mu, sigma, 0.5, 4, 1, r=0.5, profile="sherman")
+assert np.isclose(sh_sym.total, sh_1h.total)
 
 # Sorting to peak
 assert list(rise_to_peak(np.array([1, 3, 2, 9, 2, 4, 1.0]), 4)) == [1, 2, 3, 9, 4, 2, 1]
@@ -162,7 +180,7 @@ with tempfile.TemporaryDirectory() as td, warnings.catch_warnings(record=True) a
     warnings.simplefilter("always")
     p1, p2 = Path(td) / "hyeto.png", Path(td) / "idf.png"
     save_png(p1, lambda ax: draw_hyetograph(ax, storm.blocks, 1 / 12, "Hyetograph"))
-    save_png(p2, lambda ax: draw_idf(ax, cell, [AEPS[7]], (AEPS[7], 4), 1.0, "IDF", below=1 / 12))
+    save_png(p2, lambda ax: draw_idf(ax, cell, [AEPS[7]], (AEPS[7], 4), 1.0, "IDF", below=1 / 12, sherman_max=12.0))
     assert p1.stat().st_size > 1000 and p2.stat().st_size > 1000
     assert not [w for w in caught if "dpi" in str(w.message)], [str(w.message) for w in caught]
 
@@ -176,6 +194,13 @@ if nc:
     assert (real.lat, real.lon) == (51.5, -0.25)
     depth = intensity(real.mu, real.sigma, 0.01) * real.durations
     assert np.isclose(depth[0], 10.8, atol=0.05) and np.isclose(depth[4], 34.3, atol=0.05)
+
+    # Sherman parity against SCALGO UK test point (-2.02698, 51.99165)
+    uk = read_cell(nc, 51.99165, -2.02698)
+    uk_t2 = design_storm(uk.durations, uk.mu, uk.sigma, 0.5, 4, 1 / 12, profile="sherman")
+    uk_t100 = design_storm(uk.durations, uk.mu, uk.sigma, 0.01, 4, 1 / 12, profile="sherman")
+    assert np.isclose(uk_t2.blocks.max() * 12, 7.0027, atol=0.002) and np.isclose(uk_t2.total, 11.94, atol=0.01)
+    assert np.isclose(uk_t100.blocks.max() * 12, 15.0105, atol=0.002) and np.isclose(uk_t100.total, 29.00, atol=0.01)
 
     with tempfile.TemporaryDirectory() as td:
         csv_file = Path(td) / "out.csv"
@@ -193,6 +218,15 @@ if nc:
         assert len(parsed) == 51  # header + t=0 + 48 blocks + trailing 0
         assert (charts / "PXR2_52.00_-2.00_Chicago_IDF.png").exists()
         assert (charts / "PXR2_52.00_-2.00_Chicago_0002R_4h.png").exists()
+
+        rc_sh = cli_main([
+            "--file", nc, "--lat", "51.99", "--lon", "-2.02",
+            "--aep", "2Y", "--duration", "4", "--step", "5m", "--profile", "sherman",
+            "--charts", str(charts),
+        ])
+        assert rc_sh == 0
+        assert (charts / "PXR2_52.00_-2.00_Sherman_IDF.png").exists()
+        assert (charts / "PXR2_52.00_-2.00_Sherman_0002R_4h.png").exists()
     print("test_pxr: real-file and CLI checks passed")
 
 print("test_pxr: all passed")

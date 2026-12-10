@@ -7,6 +7,7 @@ import sys
 from .core import (
     DURATIONS,
     PROFILES,
+    SHERMAN_FIT_MAX,
     aep_text,
     csv_rows,
     design_storm,
@@ -14,6 +15,7 @@ from .core import (
     event_name,
     parse_aep,
     parse_step,
+    profile_tag,
     step_label,
 )
 from .netcdf import find_pxr_file, pxr_version, read_cell
@@ -108,15 +110,15 @@ def main(argv=None):
 
         charts_dir = Path(args.charts_dir)
         charts_dir.mkdir(parents=True, exist_ok=True)
-        profile_tag = "Chicago" if args.profile == "chicago" else f"FEH{args.profile}"
-        base = f"PXR2_{cell.lat:.2f}_{cell.lon:.2f}_{profile_tag}"
-        below = step if step < 1 and args.profile == "chicago" else None
+        base = f"PXR2_{cell.lat:.2f}_{cell.lon:.2f}_{profile_tag(args.profile)}"
+        below = step if step < 1 and args.profile in ("chicago", "sherman") else None
+        sherman_max = max(SHERMAN_FIT_MAX, max(durations)) if args.profile == "sherman" else None
         source = f"PXR-2 {pxr_version(path)}, cell {cell.lat:.2f}, {cell.lon:.2f}"
         mult = f" (depth x {args.multiplier:.2f})" if abs(args.multiplier - 1) > 1e-9 else ""
 
         save_png(
             charts_dir / f"{base}_IDF.png",
-            lambda ax: draw_idf(ax, cell, aeps, (aeps[0], durations[0]), args.multiplier, f"IDF curves{mult}\n{source}", below),
+            lambda ax: draw_idf(ax, cell, aeps, (aeps[0], durations[0]), args.multiplier, f"IDF curves{mult}\n{source}", below, sherman_max),
         )
         for name, aep, dur, s in storms:
             extra = " · extrapolated below 1 h" if s.extrapolated else ""
@@ -130,10 +132,11 @@ def main(argv=None):
         from .plots import draw_hyetograph, draw_idf
 
         _, first_aep, first_dur, first_storm = storms[0]
-        below = step if step < 1 and args.profile == "chicago" else None
+        below = step if step < 1 and args.profile in ("chicago", "sherman") else None
+        sherman_max = max(SHERMAN_FIT_MAX, first_dur) if args.profile == "sherman" else None
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.5))
         draw_hyetograph(ax1, first_storm.blocks, step, f"{PROFILES[args.profile][0]}, {step_label(step)} steps")
-        draw_idf(ax2, cell, aeps, (first_aep, first_dur), args.multiplier, "IDF curves", below)
+        draw_idf(ax2, cell, aeps, (first_aep, first_dur), args.multiplier, "IDF curves", below, sherman_max)
         fig.suptitle(f"{aep_text(first_aep)}, {first_dur} h · Total {first_storm.total:.1f} mm · PXR-2 {pxr_version(path)}")
         fig.tight_layout()
         plt.show()
