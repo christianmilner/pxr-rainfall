@@ -17,6 +17,7 @@ from qgis.PyQt.QtCore import QSize, Qt, QTimer
 from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import (
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -145,7 +146,6 @@ class StormDock(QDockWidget):
         self.distance = 0.0
         self.grid_id = None
         self.band = None
-        self.previous_tool = None
         self.tool = PickTool(self.canvas, self._picked)
 
         self.grid_timer = QTimer(self)
@@ -160,7 +160,8 @@ class StormDock(QDockWidget):
         body_layout.setSpacing(6)
         body_layout.addWidget(self._build_location_box())
         body_layout.addWidget(self._build_storm_box())
-        body_layout.addWidget(self._build_chart_pane(), 1)
+        body_layout.addWidget(self._build_chart_pane())
+        body_layout.addStretch()
 
         root = QWidget()
         root_layout = QVBoxLayout(root)
@@ -192,10 +193,9 @@ class StormDock(QDockWidget):
         self.pick_button.setCheckable(True)
         self.pick_button.toggled.connect(lambda on: self._start_pick() if on else self._end_pick())
 
-        self.grid_button = QPushButton(_icon("algorithms/mAlgorithmCreateGrid.svg"), " Grid")
-        self.grid_button.setCheckable(True)
-        self.grid_button.setToolTip("Show the PXR-2 grid over the map view")
-        self.grid_button.toggled.connect(self._toggle_grid)
+        self.grid_checkbox = QCheckBox("Show grid")
+        self.grid_checkbox.setToolTip("Show the PXR-2 grid over the map view")
+        self.grid_checkbox.toggled.connect(self._toggle_grid)
 
         clear = QToolButton()
         clear.setIcon(_icon("mActionDeselectActiveLayer.svg"))
@@ -204,7 +204,7 @@ class StormDock(QDockWidget):
 
         top = QHBoxLayout()
         top.addWidget(self.pick_button, 1)
-        top.addWidget(self.grid_button)
+        top.addWidget(self.grid_checkbox)
         top.addWidget(clear)
         layout.addLayout(top)
 
@@ -268,29 +268,19 @@ class StormDock(QDockWidget):
         self.peak.setRange(0.1, 0.9)
         self.peak.setSingleStep(0.05)
         self.peak.setValue(0.5)
-        self.peak.setPrefix("Peak ")
 
         self.multiplier = QDoubleSpinBox()
         self.multiplier.setRange(0.1, 5.0)
         self.multiplier.setSingleStep(0.05)
         self.multiplier.setValue(1.0)
-        self.multiplier.setPrefix("×")
-        self.multiplier.setToolTip("Depth multiplier, e.g. 1.20 for +20% climate change uplift.")
-
-        tuning = QHBoxLayout()
-        tuning.addWidget(self.peak, 1)
-        tuning.addWidget(self.multiplier, 1)
+        self.multiplier.setToolTip("e.g. 1.20 for +20% climate change uplift.")
 
         form.addRow("AEP", self.aep_combo)
         form.addRow("Duration", self.dur_combo)
         form.addRow("Profile", self.profile)
         form.addRow("Time step", self.step)
-        form.addRow("Adjust", tuning)
-
-        note = QLabel("PXR-2 is a ~31 km cell average (no ARF applied); underestimates short point rain.")
-        note.setWordWrap(True)
-        note.setEnabled(False)
-        form.addRow(note)
+        form.addRow("Peak position", self.peak)
+        form.addRow("Depth multiplier (×)", self.multiplier)
         return self.storm_box
 
     def _build_chart_pane(self):
@@ -329,10 +319,11 @@ class StormDock(QDockWidget):
         self.toolbar = None
         if canvas_cls:
             from matplotlib.figure import Figure
-            self.figure = Figure(figsize=(4.4, 3.0))
+            self.figure = Figure(figsize=(4.0, 2.2))
             self.ax = self.figure.subplots()
             self.chart = canvas_cls(self.figure)
-            self.chart.setMinimumSize(300, 190)
+            self.chart.setMinimumSize(280, 150)
+            self.chart.setMaximumHeight(230)
             self.toolbar = toolbar_cls(self.chart, pane)
             self.toolbar.setIconSize(QSize(16, 16))
             layout.addWidget(self.toolbar)
@@ -341,7 +332,7 @@ class StormDock(QDockWidget):
             self.ax = None
             self.chart = QLabel("No charts: matplotlib Qt backend isn't available. Export still writes CSV and layer.")
             self.chart.setWordWrap(True)
-        layout.addWidget(self.chart, 1)
+        layout.addWidget(self.chart)
         return pane
 
     def _build_footer(self):
@@ -350,15 +341,12 @@ class StormDock(QDockWidget):
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(8, 6, 8, 6)
 
-        self.peak_label = QLabel("")
-        self.peak_label.setEnabled(False)
-        layout.addWidget(self.peak_label, 1)
-
         settings = QToolButton()
         settings.setIcon(_icon("mActionOptions.svg"))
         settings.setToolTip("PXR-2 Settings…")
         settings.clicked.connect(self._settings)
         layout.addWidget(settings)
+        layout.addStretch()
 
         self.export_button = QPushButton(_icon("mActionFileSave.svg"), " Export")
         self.export_button.clicked.connect(self._export)
@@ -414,8 +402,6 @@ class StormDock(QDockWidget):
 
     def _update_titles(self):
         count = len(self._ticked_aep_indices()) * len(self._ticked_durations())
-        step = self.step.currentData() or 1
-        self.storm_box.setTitle(f"Design Storm ({self._profile_name()}, {step_label(step)})")
         self.export_button.setText(f" Export ({count})" if count else " Export")
 
     def _profile_changed(self, *_):
@@ -445,18 +431,15 @@ class StormDock(QDockWidget):
     def refresh(self, *_):
         if not self.file:
             self.headline.setText("Set PXR-2 folder in Settings.")
-            self.peak_label.setText("")
             self._clear_chart("No PXR-2 NetCDF file set")
             return
         if self.cell is None:
             self.headline.setText("Pick a cell to preview storms.")
-            self.peak_label.setText("")
             self._clear_chart("Pick a cell on the map")
             return
         preview = self.preview_combo.currentData()
         if preview is None:
             self.headline.setText("Select at least one AEP and duration.")
-            self.peak_label.setText("")
             self._clear_chart("Select an AEP and duration")
             return
 
@@ -467,10 +450,6 @@ class StormDock(QDockWidget):
         mult = self.multiplier.value()
         mult_note = f" (×{mult:.2f})" if abs(mult - 1) > 1e-9 else ""
         self.headline.setText(f"Total depth {storm.total:.1f} mm{mult_note}")
-
-        peak_mm = float(storm.blocks.max())
-        self.peak_label.setText(f"Peak {peak_mm / step:.1f} mm/h ({peak_mm:.2f} mm/{step_label(step)})")
-        self.peak_label.setEnabled(True)
 
         if self.figure is None:
             return
@@ -536,7 +515,7 @@ class StormDock(QDockWidget):
     def _grid_removed(self, layer_ids):
         if self.grid_id in layer_ids:
             self.grid_id = None
-            self.grid_button.setChecked(False)
+            self.grid_checkbox.setChecked(False)
 
     def _fill_grid(self):
         layer = QgsProject.instance().mapLayer(self.grid_id) if self.grid_id else None
@@ -551,14 +530,15 @@ class StormDock(QDockWidget):
         set_cells(layer, cells or [])
 
     def _tool_changed(self, new_tool, _old_tool=None):
+        self.pick_button.blockSignals(True)
         self.pick_button.setChecked(new_tool is self.tool)
+        self.pick_button.blockSignals(False)
 
     def _clear_selection(self):
         self.cell = None
         if self.band is not None:
             self.band.reset(POLYGON)
         self.cell_label.setText(PICK_PROMPT)
-        self.location_box.setTitle("Location")
 
     def _deselect(self):
         self.pick = None
@@ -566,19 +546,14 @@ class StormDock(QDockWidget):
         self.refresh()
 
     def _start_pick(self):
-        if self.canvas.mapTool() is not self.tool:
-            self.previous_tool = self.canvas.mapTool()
         self.canvas.setMapTool(self.tool)
 
     def _end_pick(self):
         if self.canvas.mapTool() is self.tool:
-            try:
-                if self.previous_tool:
-                    self.canvas.setMapTool(self.previous_tool)
-                else:
-                    self.canvas.unsetMapTool(self.tool)
-            except RuntimeError:  # previous map tool was deleted (e.g. another plugin unloaded)
-                self.previous_tool = None
+            pan = getattr(self.iface, "actionPan", None)
+            if pan is not None:
+                pan().trigger()
+            else:
                 self.canvas.unsetMapTool(self.tool)
 
     def _find(self):
@@ -612,7 +587,6 @@ class StormDock(QDockWidget):
             return
         self.distance = distance_km(lat, lon, self.cell.lat, self.cell.lon)
         width = 0.25 * 111.2 * math.cos(math.radians(self.cell.lat))
-        self.location_box.setTitle(f"Location ({self.cell.lat:.2f}, {self.cell.lon:.2f})")
         self.cell_label.setText(f"{self.cell.lat:.2f}, {self.cell.lon:.2f} · ~{width:.0f} × 28 km · {self.distance:.1f} km · {Path(path).name}")
         self._highlight()
         self.refresh()
@@ -679,7 +653,7 @@ class StormDock(QDockWidget):
 
     def hideEvent(self, event):
         self._end_pick()
-        self.grid_button.setChecked(False)
+        self.grid_checkbox.setChecked(False)
         if self.band is not None:
             self.canvas.scene().removeItem(self.band)
             self.band = None

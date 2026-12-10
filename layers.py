@@ -10,7 +10,7 @@ from qgis.core import (
     QgsVectorLayer,
     QgsVectorLayerSimpleLabeling,
 )
-from qgis.PyQt.QtGui import QColor
+from qgis.PyQt.QtGui import QColor, QFont
 
 from .core import cell_bounds
 
@@ -21,11 +21,33 @@ def cell_geometry(clat, clon):
     return QgsGeometry.fromRect(QgsRectangle(*cell_bounds(clat, clon)))
 
 
+def _apply_cell_labels(layer, size, colour, family=None):
+    text = QgsTextFormat()
+    if family:
+        text.setFont(QFont(family))
+    text.setSize(size)
+    text.setColor(colour)
+    buf = QgsTextBufferSettings()
+    buf.setEnabled(True)
+    buf.setSize(0.8 if size < 9 else 1.0)
+    buf.setColor(QColor(255, 255, 255))
+    text.setBuffer(buf)
+
+    label = QgsPalLayerSettings()
+    label.fieldName = "format_number(\"cell_lat\", 2) || ', ' || format_number(\"cell_lon\", 2)"
+    label.isExpression = True
+    label.placement = Qgis.LabelPlacement.OverPoint
+    label.setFormat(text)
+    layer.setLabeling(QgsVectorLayerSimpleLabeling(label))
+    layer.setLabelsEnabled(True)
+
+
 def grid_layer():
     layer = QgsVectorLayer("Polygon?crs=EPSG:4326&field=cell_lat:double&field=cell_lon:double", GRID_NAME, "memory")
     layer.renderer().setSymbol(QgsFillSymbol.createSimple(
         {"style": "no", "outline_color": "130,130,130", "outline_width": "0.2"}
     ))
+    _apply_cell_labels(layer, size=7, colour=QColor(60, 60, 60), family="Arial")
     return layer
 
 
@@ -63,20 +85,5 @@ def cell_layer(name, cell, pick, distance, multiplier, profile, depths):
         {"style": "no", "outline_color": "235,104,52", "outline_width": "0.6"}
     ))
 
-    text = QgsTextFormat()
-    text.setSize(10)
-    text.setColor(QColor(30, 30, 30))
-    buf = QgsTextBufferSettings()
-    buf.setEnabled(True)
-    buf.setSize(1)
-    buf.setColor(QColor(255, 255, 255))
-    text.setBuffer(buf)
-
-    label = QgsPalLayerSettings()
-    label.fieldName = "format_number(\"cell_lat\", 2) || ', ' || format_number(\"cell_lon\", 2)"
-    label.isExpression = True
-    label.placement = Qgis.LabelPlacement.OverPoint
-    label.setFormat(text)
-    layer.setLabeling(QgsVectorLayerSimpleLabeling(label))
-    layer.setLabelsEnabled(True)
+    _apply_cell_labels(layer, size=10, colour=QColor(30, 30, 30), family="Arial")
     return layer
