@@ -3,7 +3,7 @@ from pathlib import Path
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-SKIP_DIRS = {".git", "tests", "dist", "__pycache__", ".claude", ".vscode"}
+SKIP_DIRS = {".git", "tests", "dist", "__pycache__", ".claude", ".vscode", "pxr"}
 SKIP_FILES = {".DS_Store", ".gitignore", "build_zip.py"}
 
 out = ROOT / "dist" / "pxr_rainfall.zip"
