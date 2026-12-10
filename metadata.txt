@@ -1,0 +1,10 @@
+[general]
+name=Design Rainfall (PXR)
+qgisMinimumVersion=3.28
+qgisMaximumVersion=4.99
+supportsQt6=True
+description=Design rainfall hyetographs and IDF curves from global PXR-2 (Courty et al. 2019) data
+version=1.0.0
+author=BMT
+email=christian.milner@me.com
+icon=icon.svg
